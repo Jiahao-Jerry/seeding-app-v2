@@ -181,7 +181,7 @@ if (!sessionId) {
 async function loadNext() {
   const container = document.getElementById('trial-container');
   const startedAt = Date.now();
-  container.innerHTML = '<div class="loading">Generating rewrite… <span id="elapsed">0s</span><br><small style="color:#4b5563">This can take up to a minute — it runs a real LLM call and verifies the result.</small></div>';
+  container.innerHTML = '<div class="loading">Generating rewrite… <span id="elapsed">0s</span><br><small style="color:#4b5563">This transformation takes roughly 30 seconds.</small></div>';
   const tick = setInterval(() => {
     const el = document.getElementById('elapsed');
     if (el) el.textContent = `${Math.floor((Date.now() - startedAt) / 1000)}s`;
@@ -192,7 +192,7 @@ async function loadNext() {
 
   let res;
   try {
-    res = await fetch(`${API}/api/eval/next`, {
+    res = await fetchWithRetry(`${API}/api/eval/next`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ session_id: sessionId }),
@@ -212,7 +212,7 @@ async function loadNext() {
   clearTimeout(timeoutId);
 
   if (!res.ok) {
-    const err = await res.text();
+    const err = await friendlyError(res);
     container.innerHTML = `<div class="loading">${escapeHtml(err)} <button id="retry-btn" style="margin-left:8px;cursor:pointer;">Retry</button></div>`;
     document.getElementById('retry-btn').addEventListener('click', loadNext);
     return;
@@ -333,11 +333,29 @@ async function choose(side) {
   if (choosing || !currentTrial) return;
   choosing = true;
 
-  const res = await fetch(`${API}/api/eval/choice`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ session_id: sessionId, post_id: currentTrial.post_id, chosen_side: side }),
-  });
+  const container = document.getElementById('trial-container');
+  let res;
+  try {
+    res = await fetchWithRetry(`${API}/api/eval/choice`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ session_id: sessionId, post_id: currentTrial.post_id, chosen_side: side }),
+    });
+  } catch (e) {
+    choosing = false;
+    container.innerHTML = `<div class="loading">Network error: ${escapeHtml(String(e))} <button id="retry-btn" style="margin-left:8px;cursor:pointer;">Retry</button></div>`;
+    document.getElementById('retry-btn').addEventListener('click', () => choose(side));
+    return;
+  }
+
+  if (!res.ok) {
+    choosing = false;
+    const err = await friendlyError(res);
+    container.innerHTML = `<div class="loading">${escapeHtml(err)} <button id="retry-btn" style="margin-left:8px;cursor:pointer;">Retry</button></div>`;
+    document.getElementById('retry-btn').addEventListener('click', () => choose(side));
+    return;
+  }
+
   const data = await res.json();
 
   if (data.trials_completed >= data.trials_total) {
@@ -351,9 +369,17 @@ async function showReport() {
   const container = document.getElementById('trial-container');
   container.innerHTML = '<div class="loading">Loading report…</div>';
 
-  const res = await fetch(`${API}/api/eval/results/${sessionId}`);
+  let res;
+  try {
+    res = await fetchWithRetry(`${API}/api/eval/results/${sessionId}`, {});
+  } catch (e) {
+    container.innerHTML = `<div class="loading">Network error: ${escapeHtml(String(e))} <button id="retry-btn" style="margin-left:8px;cursor:pointer;">Retry</button></div>`;
+    document.getElementById('retry-btn').addEventListener('click', showReport);
+    return;
+  }
   if (!res.ok) {
-    container.innerHTML = `<div class="loading">${escapeHtml(await res.text())}</div>`;
+    container.innerHTML = `<div class="loading">${escapeHtml(await friendlyError(res))} <button id="retry-btn" style="margin-left:8px;cursor:pointer;">Retry</button></div>`;
+    document.getElementById('retry-btn').addEventListener('click', showReport);
     return;
   }
   const data = await res.json();
@@ -439,6 +465,35 @@ function escapeHtml(text) {
   const div = document.createElement('div');
   div.textContent = text;
   return div.innerHTML;
+}
+
+async function friendlyError(res) {
+  const raw = await res.text();
+  try {
+    const parsed = JSON.parse(raw);
+    if (typeof parsed.detail === 'string') return parsed.detail;
+  } catch (e) {}
+  return raw;
+}
+
+// 422 in this app is only ever raised by the app-wide RequestValidationError
+// handler (see backend/app_v2.py) -- never a real 4xx/5xx business error
+// (those use 400/404/502). Most of the time that means a transient
+// tunnel/proxy hiccup dropping a request body, so retrying a couple times
+// before surfacing anything to the user is safe. It won't help if the 422
+// is actually deterministic (e.g. a route wired to the wrong handler) --
+// that still needs a real backend fix, this only smooths over genuine
+// one-off blips.
+async function fetchWithRetry(url, options, maxRetries = 2, retryDelayMs = 600) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const res = await fetch(url, options);
+      if (res.status !== 422 || attempt === maxRetries) return res;
+    } catch (e) {
+      if ((options.signal && options.signal.aborted) || attempt === maxRetries) throw e;
+    }
+    await new Promise(r => setTimeout(r, retryDelayMs));
+  }
 }
 
 function resetSession() {

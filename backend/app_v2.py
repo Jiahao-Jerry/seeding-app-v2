@@ -35,13 +35,15 @@ import sys
 sys.path.insert(0, str(Path(__file__).parent.parent))
 from config.settings import PROFILES_DIR
 
-from config.settings import MIN_TOPICS_CONFIDENT
+from config.settings import MIN_TOPICS_CONFIDENT, LLM_MODEL_PROFILE
 
 from backend.app import get_data, post_to_api_dict, get_shelf_posts, get_pair_posts
 from backend.session import decide_next_action, check_stop_condition, compute_engagement_centroid
 from backend.session_v2 import SessionStateV2, update_profile_v2, TOPIC_CONFIDENCE_SATURATION
 from backend.transform import compute_anti_preference_deltas
 from backend.transform_v2 import transform_post_v2
+from backend.llm_helper import llm_json
+from fastapi.exceptions import RequestValidationError
 
 load_dotenv(Path(__file__).parent.parent / ".env")
 
@@ -50,6 +52,23 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"], allow_methods=["*"], allow_headers=["*"],
 )
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error_handler(request: Request, exc: RequestValidationError):
+    # Without this, any request that fails Pydantic validation (missing
+    # field, wrong type, wrong route signature, etc.) surfaces as a raw
+    # error array like {"detail":[{"type":"missing","loc":["body"],...}]}
+    # directly on screen. That's never something a user should see -- show a
+    # plain retry-worthy message instead, app-wide, for any endpoint. Note
+    # this only masks the display: it does NOT make the underlying request
+    # succeed, so a deterministic validation bug (wrong signature, route
+    # decorator on the wrong function, etc.) will still fail every time --
+    # fix the actual cause, don't rely on this handler alone.
+    return JSONResponse(
+        status_code=422,
+        content={"detail": "Something went wrong sending your request. Please try again."},
+    )
 
 
 @app.exception_handler(AuthenticationError)
@@ -777,6 +796,13 @@ async def eval_choice(req: EvalChoiceRequest):
         "target_axes": target_axes,
     })
 
+    # Log automatically the moment this session crosses into completion --
+    # fires exactly once per session, since eval_responses only grows by one
+    # per call. This is what makes results collection automatic for anyone
+    # who completes the eval via the shared link, no manual export needed.
+    if len(state.eval_responses) == EVAL_TRIAL_COUNT:
+        _log_completed_eval(state)
+
     return {
         "ok": True,
         "trials_completed": len(state.eval_responses),
@@ -784,15 +810,13 @@ async def eval_choice(req: EvalChoiceRequest):
     }
 
 
-@app.get("/api/eval/results/{session_id}")
-async def eval_results(session_id: str):
-    state = _sessions_v2.get(session_id)
-    if not state:
-        raise HTTPException(404, "Session not found")
-
-    responses = state.eval_responses
+def _compute_eval_stats(responses: list[dict]) -> dict | None:
+    """
+    Shared by the per-session results endpoint and the automatic
+    all-completions log, so both always agree on the same numbers.
+    """
     if not responses:
-        return {"message": "No responses yet", "responses": []}
+        return None
 
     from collections import defaultdict
 
@@ -831,7 +855,7 @@ async def eval_results(session_id: str):
     # hoped-for outcome here (did the improved version win), same semantics
     # as toward_preference, just drawn from posts the user originally skipped.
 
-    stats = {
+    return {
         "total_trials": len(responses),
         # Kept for any old consumers -- blends all trial kinds, which isn't
         # meaningful on its own once anti-preference trials are mixed in;
@@ -841,7 +865,97 @@ async def eval_results(session_id: str):
         "anti_preference": anti_summary,
         "rescue": rescue_summary,
     }
-    return {"stats": stats, "responses": responses}
+
+
+# Where every completed eval session gets automatically logged, so results
+# from anyone who follows the link are collected without needing them to
+# manually export or share anything. Append-only JSONL, one line per
+# completed session.
+EVAL_RESULTS_LOG_FILE = Path(__file__).parent.parent / "data" / "eval_results_log.jsonl"
+
+
+def _log_completed_eval(state: SessionStateV2) -> None:
+    import datetime
+    stats = _compute_eval_stats(state.eval_responses)
+    if stats is None:
+        return
+    record = {
+        "session_id": state.session_id,
+        "completed_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+        "style_prefs": state.style_prefs,
+        "stats": stats,
+    }
+    EVAL_RESULTS_LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
+    with open(EVAL_RESULTS_LOG_FILE, "a") as f:
+        f.write(json.dumps(record, ensure_ascii=False) + "\n")
+
+
+@app.get("/api/eval/results/{session_id}")
+async def eval_results(session_id: str):
+    state = _sessions_v2.get(session_id)
+    if not state:
+        raise HTTPException(404, "Session not found")
+
+    stats = _compute_eval_stats(state.eval_responses)
+    if stats is None:
+        return {"message": "No responses yet", "responses": []}
+    return {"stats": stats, "responses": state.eval_responses}
+
+
+@app.get("/api/eval/all-results")
+async def eval_all_results():
+    """
+    Every eval session that's ever reached completion, across anyone who's
+    used the link -- read straight from the append-only log written by
+    _log_completed_eval(). Newest first.
+    """
+    if not EVAL_RESULTS_LOG_FILE.exists():
+        return {"results": []}
+    records = []
+    with open(EVAL_RESULTS_LOG_FILE) as f:
+        for line in f:
+            line = line.strip()
+            if line:
+                records.append(json.loads(line))
+    records.reverse()
+    return {"results": records}
+
+
+class TranslateRequest(BaseModel):
+    texts: list[str]
+    target_language: str = "Simplified Chinese"
+
+
+@app.post("/api/translate")
+async def translate(req: TranslateRequest):
+    """
+    Pure display-layer translation for the Chinese frontend (index_zh.html /
+    eval_v2_zh.html) -- everything upstream of this (post selection, rewrite
+    generation, the classifier + BERTScore verification gate) stays entirely
+    in English, unchanged. The classifier is distilbert-base-uncased and
+    BERTScore's backbone is roberta-large -- both English-only models that
+    would produce meaningless scores on Chinese text, so verification always
+    happens on the original English text; translation is only ever applied
+    to what gets displayed, never fed back into the pipeline.
+    """
+    if not req.texts:
+        return {"translations": []}
+
+    system = (
+        f"You translate social media posts into {req.target_language}. "
+        "Preserve tone, register, and meaning as closely as possible -- "
+        "casual stays casual, formal stays formal, jokes stay jokes. "
+        "Do not add or remove content. Return JSON: "
+        '{"translations": ["<translation 1>", "<translation 2>", ...]} '
+        "in the exact same order and count as the input list."
+    )
+    user = json.dumps({"texts": req.texts}, ensure_ascii=False)
+
+    result = await llm_json(system, user, model=LLM_MODEL_PROFILE)
+    translations = result.get("translations", [])
+    if len(translations) != len(req.texts):
+        raise HTTPException(502, "Translation count mismatch — please retry.")
+    return {"translations": translations}
 
 
 @app.get("/health")
