@@ -1,0 +1,710 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Adaptive Delivery — Seeding</title>
+<style>
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body {
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+  background: #0f1117; color: #e8eaf0;
+  min-height: 100vh; padding: 32px 16px;
+  display: flex; flex-direction: column; align-items: center;
+}
+
+.container { width: 100%; max-width: 1100px; }
+
+/* Header */
+.header {
+  text-align: center; margin-bottom: 32px;
+}
+.header h1 { font-size: 1.6rem; color: #d1d5db; margin-bottom: 4px; }
+.header p { font-size: 0.85rem; color: #6b7280; }
+
+/* Progress */
+.progress-wrap {
+  width: 100%; background: #1e2130; border-radius: 999px;
+  height: 5px; margin-bottom: 16px;
+}
+.progress-bar {
+  height: 100%; background: #4b5563;
+  border-radius: 999px; transition: width 0.4s;
+}
+
+/* Status */
+.status {
+  display: flex; justify-content: space-between; align-items: center;
+  margin-bottom: 24px; font-size: 0.8rem; color: #6b7280;
+}
+.status .step { color: #d1d5db; font-weight: 600; }
+
+/* Instruction */
+.instruction {
+  text-align: center; margin-bottom: 24px;
+}
+.instruction h2 { font-size: 1.15rem; color: #e8eaf0; margin-bottom: 6px; }
+.instruction p { font-size: 0.85rem; color: #9ca3af; }
+
+/* Post grid — shelf mode */
+.post-grid {
+  display: grid; gap: 14px; margin-bottom: 32px;
+}
+.post-grid.shelf {
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+}
+.post-grid.pair {
+  grid-template-columns: 1fr 1fr;
+}
+
+/* Post card */
+.post-card {
+  background: #1a1d2e; border: 2px solid #2a2d3e; border-radius: 14px;
+  padding: 20px; cursor: pointer; transition: all 0.15s;
+  line-height: 1.65; font-size: 0.9rem; color: #d1d5db;
+  position: relative; min-height: 140px;
+}
+.post-card:hover { border-color: #4b5563; background: #1c1f2e; transform: translateY(-2px); }
+.post-card.selected { border-color: #22c55e; background: #0f2918; }
+.post-card .topic-tag {
+  display: inline-block; font-size: 0.7rem; font-weight: 600;
+  color: #9ca3af; background: #1f2937; border-radius: 6px;
+  padding: 2px 8px; margin-bottom: 10px; text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.post-card .text { white-space: pre-wrap; word-break: break-word; }
+
+/* Confirm button */
+.confirm-wrap { text-align: center; margin-bottom: 32px; }
+.confirm-btn {
+  padding: 14px 48px; border-radius: 12px; border: none;
+  background: #374151; color: white;
+  font-size: 1rem; font-weight: 700; cursor: pointer;
+  opacity: 0.4; pointer-events: none; transition: opacity 0.2s;
+}
+.confirm-btn.active { opacity: 1; pointer-events: auto; }
+
+/* Profile panel */
+.profile-panel {
+  background: #1a1d2e; border: 1px solid #2a2d3e; border-radius: 14px;
+  padding: 20px; margin-top: 24px;
+}
+.profile-panel h3 { font-size: 0.9rem; color: #d1d5db; margin-bottom: 12px; }
+.profile-section { margin-bottom: 14px; }
+.profile-section label {
+  font-size: 0.7rem; font-weight: 700; text-transform: uppercase;
+  letter-spacing: 0.06em; color: #6b7280; display: block; margin-bottom: 4px;
+}
+.profile-section .value {
+  font-size: 0.85rem; color: #d1d5db; line-height: 1.5;
+}
+
+/* Confidence bars */
+.conf-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.conf-item { display: flex; align-items: center; gap: 8px; }
+.conf-item .label { font-size: 0.75rem; color: #9ca3af; min-width: 110px; }
+.conf-item .bar-bg {
+  flex: 1; height: 6px; background: #2a2d3e; border-radius: 3px; overflow: hidden;
+}
+.conf-item .bar-fill {
+  height: 100%; background: #4b5563; border-radius: 3px; transition: width 0.4s;
+}
+
+/* Complete screen */
+.complete { text-align: center; padding: 40px 0; }
+.complete h2 { font-size: 1.4rem; color: #22c55e; margin-bottom: 12px; }
+.complete .download-btn {
+  padding: 14px 36px; border-radius: 12px; border: none;
+  background: #374151; color: white;
+  font-size: 1rem; font-weight: 700; cursor: pointer; margin-top: 20px;
+}
+
+/* Hidden */
+.hidden { display: none; }
+
+/* Topic picker (v2 only) */
+.topic-grid {
+  display: flex; flex-wrap: wrap; gap: 10px; justify-content: center;
+  margin-bottom: 32px; max-width: 720px; margin-left: auto; margin-right: auto;
+}
+.topic-chip {
+  padding: 10px 18px; border-radius: 999px; border: 2px solid #2a2d3e;
+  background: #1a1d2e; color: #d1d5db; font-size: 0.88rem; cursor: pointer;
+  transition: all 0.15s; user-select: none;
+}
+.topic-chip:hover { border-color: #4b5563; }
+.topic-chip.selected { border-color: #22c55e; background: #0f2918; color: #e8eaf0; }
+.topic-grid.hidden { display: none; }
+
+/* Per-post axis labels (pair mode, dev-only) */
+.axis-label-row {
+  display: flex; flex-wrap: wrap; gap: 4px;
+  margin-top: 12px; padding-top: 10px; border-top: 1px solid #2a2d3e;
+}
+.axis-label-chip {
+  font-size: 0.65rem; color: #9ca3af; background: #12141f;
+  border-radius: 4px; padding: 2px 6px; font-variant-numeric: tabular-nums;
+}
+
+/* Confidence / style-preference evolution (dev-only) */
+.evo-row { display: flex; align-items: center; gap: 8px; margin-bottom: 7px; }
+.evo-row .evo-label { font-size: 0.72rem; color: #9ca3af; min-width: 100px; text-transform: capitalize; }
+.evo-bars { display: flex; align-items: flex-end; gap: 2px; height: 24px; flex: 1; }
+.evo-bar { width: 5px; border-radius: 1px; min-height: 2px; }
+.evo-value { font-size: 0.75rem; color: #d1d5db; min-width: 36px; text-align: right; font-variant-numeric: tabular-nums; }
+
+.reset-btn {
+  font-size: 0.75rem; color: #9ca3af; background: #1a1d2e; border: 1px solid #2a2d3e;
+  border-radius: 6px; padding: 4px 12px; cursor: pointer; transition: all 0.15s;
+}
+.reset-btn:hover { border-color: #ef4444; color: #ef4444; }
+</style>
+</head>
+<body>
+
+<div class="container">
+  <div class="header">
+    <h1></h1>
+    <p></p>
+    <div style="display:flex;align-items:center;justify-content:center;gap:16px;margin-top:10px;flex-wrap:wrap;">
+      <label style="display:inline-flex;align-items:center;gap:6px;font-size:0.75rem;color:#6b7280;cursor:pointer;">
+        <input type="checkbox" id="dev-toggle" onchange="toggleDevMode()" style="accent-color:#4b5563;">
+        Show system details
+      </label>
+      <button class="reset-btn" id="reset-btn" onclick="resetSession()">↺ Reset Session</button>
+    </div>
+  </div>
+
+  <div class="progress-wrap"><div class="progress-bar" id="progress-bar"></div></div>
+
+  <div class="status dev-only">
+    <span class="step" id="step-label">Starting...</span>
+    <span id="mode-label"></span>
+  </div>
+
+  <div class="instruction" id="instruction">
+    <h2 id="instr-title">Pick posts you'd engage with</h2>
+    <p id="instr-hint">Tap any posts that catch your interest, then confirm.</p>
+  </div>
+
+  <!-- Topic picker (v2 architecture only — replaces the post-based topic-
+       discovery shelf with a direct ask, since v2's topic confidence is just
+       a frequency count and there's no reason to infer it indirectly). -->
+  <div class="topic-grid hidden" id="topic-grid"></div>
+
+  <div class="post-grid shelf" id="post-grid"></div>
+
+  <div class="confirm-wrap">
+    <button class="confirm-btn" id="confirm-btn" onclick="confirmChoices()">
+      Confirm Selection →
+    </button>
+  </div>
+
+  <!-- Profile (dev-only, shown after first interaction) -->
+  <div class="profile-panel hidden dev-only" id="profile-panel">
+    <h3>Your Evolving Profile</h3>
+    <div class="profile-section">
+      <label>Topics</label>
+      <div class="value" id="profile-topics">—</div>
+    </div>
+    <div class="profile-section">
+      <label>Style Preferences</label>
+      <div class="value" id="profile-style">—</div>
+    </div>
+    <div class="profile-section">
+      <label>Confidence</label>
+      <div class="conf-grid" id="conf-grid"></div>
+    </div>
+    <div class="profile-section">
+      <label>Confidence over time (per axis)</label>
+      <div id="confidence-evolution"></div>
+    </div>
+    <div class="profile-section">
+      <label>Style preference over time (per axis)</label>
+      <div id="style-evolution"></div>
+    </div>
+  </div>
+
+  <!-- Complete screen -->
+  <div class="complete hidden" id="complete-screen">
+    <h2>✓ Profile Complete</h2>
+    <p>We've learned enough about your preferences.</p>
+    <div class="profile-panel" id="final-profile"></div>
+    <button class="download-btn" onclick="downloadProfile()">⬇ Download Profile</button>
+  </div>
+</div>
+
+<script>
+const API = '';  // same origin
+let sessionId = null;
+let currentPosts = [];
+let selectedIds = new Set();
+let DEV_MODE = new URLSearchParams(window.location.search).has('dev');
+
+// Which backend architecture is this? Used to be window.location.port ===
+// '8001', which breaks the moment the app is served through anything that
+// hides the real port (a reverse proxy, a tunnel like cloudflared/ngrok,
+// standard 443 HTTPS) -- window.location.port is just "" in all of those
+// cases, so it always resolved to the wrong (v1) architecture. Ask the
+// server directly instead: /health only includes an "architecture" field
+// on the v2 (no-LLM-profile) app.
+let isV2Architecture = false;
+async function detectArchitecture() {
+  try {
+    const res = await fetch(`${API}/health`);
+    const data = await res.json();
+    isV2Architecture = Boolean(data.architecture);
+  } catch (e) {
+    isV2Architecture = false;
+  }
+}
+
+// Axis-evolution tracking (dev mode): one snapshot pushed per round, so we
+// can show a per-axis trend instead of just the latest value.
+const AXIS_ORDER = ['reading_level', 'concreteness', 'narrativity', 'hedging',
+                     'tone', 'warmth', 'self_disclosure', 'casualness', 'humor'];
+let confidenceHistory = [];  // [{ axis: value, ... }, ...] one entry per round
+let stylePrefsHistory = [];
+
+// Sync checkbox with URL param on load
+if (DEV_MODE) document.getElementById('dev-toggle').checked = true;
+applyDevMode();
+
+let lastProfile = null, lastConfidence = null, lastStylePrefs = null;
+
+function toggleDevMode() {
+  DEV_MODE = document.getElementById('dev-toggle').checked;
+  applyDevMode();
+  // Toggling on mid-session should show the full trend recorded so far, not
+  // just start from whichever round dev mode happened to be turned on at.
+  if (DEV_MODE && lastConfidence) renderProfilePanelDisplay();
+}
+
+function applyDevMode() {
+  document.querySelectorAll('.dev-only').forEach(el => {
+    el.style.display = DEV_MODE ? '' : 'none';
+  });
+}
+
+// ── Start ────────────────────────────────────────────────────────
+const MIN_TOPICS_REQUIRED = 2;
+let selectedTopics = new Set();
+
+async function startSession() {
+  document.getElementById('step-label').textContent = 'Loading…';
+  const res = await fetch(`${API}/api/session/start`, { method: 'POST' });
+  const data = await res.json();
+  sessionId = data.session_id;
+
+  if (data.needs_topic_selection) {
+    renderTopicPicker(data.available_topics);
+    return;
+  }
+
+  document.getElementById('step-label').textContent = 'Step 1';
+  renderPosts(data.posts, data.action);
+}
+
+// ── Topic picker (v2 only) ──────────────────────────────────────
+function renderTopicPicker(topics) {
+  document.getElementById('step-label').textContent = 'Pick your topics';
+  document.getElementById('mode-label').textContent = 'Mode A: Topic selection';
+  document.getElementById('instr-title').textContent = 'Which topics are you interested in?';
+  document.getElementById('instr-hint').textContent = `Pick at least ${MIN_TOPICS_REQUIRED} — this replaces guessing your interests from posts.`;
+
+  document.getElementById('post-grid').classList.add('hidden');
+  const grid = document.getElementById('topic-grid');
+  grid.classList.remove('hidden');
+  grid.innerHTML = '';
+  selectedTopics.clear();
+  updateConfirmBtn();
+
+  topics.forEach(topic => {
+    const chip = document.createElement('div');
+    chip.className = 'topic-chip';
+    chip.textContent = topic;
+    chip.onclick = () => {
+      if (selectedTopics.has(topic)) {
+        selectedTopics.delete(topic);
+        chip.classList.remove('selected');
+      } else {
+        selectedTopics.add(topic);
+        chip.classList.add('selected');
+      }
+      const btn = document.getElementById('confirm-btn');
+      btn.classList.toggle('active', selectedTopics.size >= MIN_TOPICS_REQUIRED);
+    };
+    grid.appendChild(chip);
+  });
+
+  const btn = document.getElementById('confirm-btn');
+  btn.textContent = 'Continue →';
+  btn.onclick = confirmTopics;
+}
+
+async function confirmTopics() {
+  if (selectedTopics.size < MIN_TOPICS_REQUIRED) return;
+
+  const btn = document.getElementById('confirm-btn');
+  btn.textContent = 'Updating...';
+  btn.classList.remove('active');
+
+  const res = await fetch(`${API}/api/session/choose-topics`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ session_id: sessionId, topics: [...selectedTopics] }),
+  });
+  const data = await res.json();
+
+  updateProfilePanel(data.profile, data.confidence, data.style_prefs);
+  updateProgress(data);
+
+  document.getElementById('topic-grid').classList.add('hidden');
+  document.getElementById('post-grid').classList.remove('hidden');
+  btn.textContent = 'Confirm Selection →';
+  btn.onclick = confirmChoices;
+
+  if (data.is_complete) {
+    showComplete(data);
+    return;
+  }
+  document.getElementById('step-label').textContent = 'Step 2';
+  renderPosts(data.posts, data.action);
+}
+
+// ── Render posts ─────────────────────────────────────────────────
+function renderPosts(posts, action) {
+  currentPosts = posts;
+  selectedIds.clear();
+  updateConfirmBtn();
+
+  const grid = document.getElementById('post-grid');
+  grid.innerHTML = '';
+  grid.className = `post-grid ${action.mode === 'pair' ? 'pair' : 'shelf'}`;
+
+  if (action.mode === 'pair') {
+    document.getElementById('instr-title').textContent = 'Pick the one you\'d rather read.';
+    document.getElementById('instr-hint').textContent = '';
+    document.getElementById('mode-label').textContent =
+      `Mode B — probing: ${action.target_axis.replace(/_/g, ' ')}`;
+  } else {
+    document.getElementById('instr-title').textContent = 'Tap any posts that catch your interest.';
+    document.getElementById('instr-hint').textContent = '';
+    document.getElementById('mode-label').textContent = 'Mode A: Topic discovery';
+  }
+
+  posts.forEach(post => {
+    const card = document.createElement('div');
+    card.className = 'post-card';
+    card.dataset.id = post.post_id;
+    const topicHtml = DEV_MODE
+      ? `<span class="topic-tag">${post.topic_name}</span>`
+      : '';
+    // Pair mode (Mode B) is exactly the comparison the BT model learns from
+    // -- in dev mode, label each choice with its raw 9-axis scores so it's
+    // clear what difference the model is actually reacting to when you pick.
+    const axisHtml = (DEV_MODE && action.mode === 'pair') ? axisLabelHtml(post.axes) : '';
+    card.innerHTML = `
+      ${topicHtml}
+      <div class="text">${escapeHtml(post.text)}</div>
+      ${axisHtml}
+    `;
+    card.onclick = () => toggleCard(card, post.post_id, action.mode);
+    grid.appendChild(card);
+  });
+}
+
+function axisLabelHtml(axes) {
+  if (!axes) return '';
+  const chips = AXIS_ORDER.map(ax => {
+    const raw = axes[ax];
+    const v = raw && typeof raw === 'object' ? raw.score : raw;
+    if (v === undefined || v === null) return '';
+    return `<span class="axis-label-chip">${ax.replace(/_/g, ' ')}: ${Number(v).toFixed(2)}</span>`;
+  }).join('');
+  return `<div class="axis-label-row">${chips}</div>`;
+}
+
+function toggleCard(card, postId, mode) {
+  if (mode === 'pair') {
+    // In pair mode, only one can be selected
+    document.querySelectorAll('.post-card').forEach(c => c.classList.remove('selected'));
+    selectedIds.clear();
+    selectedIds.add(postId);
+    card.classList.add('selected');
+  } else {
+    if (selectedIds.has(postId)) {
+      selectedIds.delete(postId);
+      card.classList.remove('selected');
+    } else {
+      selectedIds.add(postId);
+      card.classList.add('selected');
+    }
+  }
+  updateConfirmBtn();
+}
+
+function updateConfirmBtn() {
+  const btn = document.getElementById('confirm-btn');
+  btn.classList.toggle('active', selectedIds.size > 0);
+}
+
+// ── Confirm & interact ───────────────────────────────────────────
+async function confirmChoices() {
+  if (selectedIds.size === 0) return;
+
+  const btn = document.getElementById('confirm-btn');
+  btn.textContent = 'Updating...';
+  btn.classList.remove('active');
+
+  const allShownIds = currentPosts.map(p => p.post_id);
+
+  const res = await fetch(`${API}/api/session/interact`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      session_id: sessionId,
+      chosen_post_ids: [...selectedIds],
+      shown_post_ids: allShownIds,
+    }),
+  });
+  const data = await res.json();
+
+  // Update profile display (data.profile is absent on the no-LLM-profile v2
+  // architecture -- updateProfilePanel() falls back to style_prefs then)
+  updateProfilePanel(data.profile, data.confidence, data.style_prefs);
+  updateProgress(data);
+
+  if (data.is_complete) {
+    showComplete(data);
+    return;
+  }
+
+  // Render next round
+  btn.textContent = 'Confirm Selection →';
+  renderPosts(data.posts, data.action);
+}
+
+// ── Profile panel ────────────────────────────────────────────────
+function styleObjectsSummary(stylePrefs) {
+  if (!stylePrefs || Object.keys(stylePrefs).length === 0) return '— (not confident enough yet)';
+  return Object.entries(stylePrefs)
+    .map(([ax, val]) => `${ax.replace(/_/g, ' ')}: ${val > 0.5 ? 'more' : 'less'} (${val.toFixed(2)})`)
+    .join(', ');
+}
+
+function updateProfilePanel(profile, confidence, stylePrefs) {
+  // Record history unconditionally, even if dev mode is off right now --
+  // toggling it on later should show the full trend, not just what happened
+  // after the toggle.
+  lastProfile = profile; lastConfidence = confidence; lastStylePrefs = stylePrefs;
+  confidenceHistory.push({ ...(confidence?.axes || {}) });
+  stylePrefsHistory.push({ ...(stylePrefs || {}) });
+
+  if (!DEV_MODE) return;
+  renderProfilePanelDisplay();
+}
+
+function renderProfilePanelDisplay() {
+  const panel = document.getElementById('profile-panel');
+  panel.classList.remove('hidden');
+
+  // profile (topics_prose/style_prose) only exists on the LLM-profile
+  // architecture -- the no-LLM-profile (v2) architecture has no prose at
+  // all, so fall back to a plain summary of the Bradley-Terry style_prefs.
+  document.getElementById('profile-topics').textContent = lastProfile?.topics_prose || '—';
+  document.getElementById('profile-style').textContent = lastProfile?.style_prose || styleObjectsSummary(lastStylePrefs);
+
+  const confGrid = document.getElementById('conf-grid');
+  confGrid.innerHTML = '';
+
+  // Topic confidences
+  for (const [topic, conf] of Object.entries(lastConfidence?.topics || {})) {
+    confGrid.innerHTML += confItem(topic, conf);
+  }
+  // Axis confidences
+  for (const [axis, conf] of Object.entries(lastConfidence?.axes || {})) {
+    confGrid.innerHTML += confItem(axis.replace('_', ' '), conf);
+  }
+
+  renderEvolutionPanel();
+}
+
+// ── Confidence / style-preference evolution (dev-only) ──────────
+function renderEvolutionPanel() {
+  renderEvoGrid('confidence-evolution', confidenceHistory, 'confidence');
+  renderEvoGrid('style-evolution', stylePrefsHistory, 'style');
+}
+
+function renderEvoGrid(containerId, history, kind) {
+  const container = document.getElementById(containerId);
+  container.innerHTML = '';
+
+  AXIS_ORDER.forEach(ax => {
+    const values = history.map(round => round[ax]);  // undefined where not yet established
+    let last;
+    for (let i = values.length - 1; i >= 0; i--) {
+      if (values[i] !== undefined) { last = values[i]; break; }
+    }
+
+    const bars = values.map((v, i) => {
+      if (v === undefined) {
+        return `<div class="evo-bar" style="height:2px;background:#2a2d3e;" title="round ${i + 1}: not yet available"></div>`;
+      }
+      const h = Math.max(2, Math.round(v * 24));
+      // Confidence bars are all one color (how sure); style-pref bars are
+      // colored by direction (green = prefers more, red = prefers less).
+      const color = kind === 'style'
+        ? (v > 0.55 ? '#22c55e' : (v < 0.45 ? '#ef4444' : '#4b5563'))
+        : '#7c3aed';
+      return `<div class="evo-bar" style="height:${h}px;background:${color};" title="round ${i + 1}: ${v.toFixed(2)}"></div>`;
+    }).join('');
+
+    const row = document.createElement('div');
+    row.className = 'evo-row';
+    row.innerHTML = `
+      <span class="evo-label">${ax.replace(/_/g, ' ')}</span>
+      <div class="evo-bars">${bars}</div>
+      <span class="evo-value">${last !== undefined ? last.toFixed(2) : '—'}</span>
+    `;
+    container.appendChild(row);
+  });
+}
+
+function confItem(label, value) {
+  const pct = Math.round(value * 100);
+  return `<div class="conf-item">
+    <span class="label">${label}</span>
+    <div class="bar-bg"><div class="bar-fill" style="width:${pct}%"></div></div>
+  </div>`;
+}
+
+function updateProgress(data) {
+  // Estimate progress from step count / max steps
+  const step = data.confidence ? Object.keys(data.confidence.topics || {}).length : 0;
+  document.getElementById('step-label').textContent = `Step ${step + 1}`;
+  // Simple progress based on confidence coverage
+  const axes = Object.values(data.confidence?.axes || {});
+  const avgConf = axes.length ? axes.reduce((a, b) => a + b, 0) / axes.length : 0;
+  document.getElementById('progress-bar').style.width = `${Math.round(avgConf * 100)}%`;
+}
+
+// ── Complete ─────────────────────────────────────────────────────
+function showComplete(data) {
+  document.getElementById('post-grid').classList.add('hidden');
+  document.getElementById('confirm-btn').classList.add('hidden');
+  document.getElementById('instruction').classList.add('hidden');
+
+  const screen = document.getElementById('complete-screen');
+  screen.classList.remove('hidden');
+  // Remove any eval/feed buttons from a previous completion (possible after
+  // Reset Session -> finish another session) so they don't just pile up.
+  screen.querySelectorAll('.dynamic-action-btn').forEach(el => el.remove());
+  screen.querySelector('.profile-panel').innerHTML = `
+    <h3>Final Profile</h3>
+    <div class="profile-section"><label>Topics</label>
+      <div class="value">${data.profile?.topics_prose || '—'}</div></div>
+    <div class="profile-section"><label>Style</label>
+      <div class="value">${data.profile?.style_prose || styleObjectsSummary(data.style_prefs)}</div></div>
+  `;
+
+  // Add evaluation button (always shown). isV2Architecture (detected via
+  // /health at page load, see detectArchitecture()) is true for the
+  // no-LLM-profile "v2" architecture (backend/app_v2.py) -- it has its own
+  // eval endpoints and its own dedicated page, since the old eval flow's
+  // endpoints (/api/eval/start etc.) don't exist there.
+  const evalBtn = document.createElement('button');
+  evalBtn.className = 'download-btn dynamic-action-btn';
+  evalBtn.style.marginTop = '12px';
+  evalBtn.style.background = 'linear-gradient(135deg, #22c55e, #16a34a)';
+  evalBtn.textContent = '→ Start Evaluation';
+  evalBtn.onclick = () => {
+    // Kick off background rewrite generation now, before navigating, so a
+    // trial (or two) is often already queued up by the time eval_v2.html
+    // loads instead of the user waiting on a live LLM call there.
+    if (isV2Architecture) {
+      fetch('/api/eval/prewarm', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ session_id: sessionId }),
+      }).catch(() => {});
+    }
+    const page = isV2Architecture ? 'eval_v2.html' : 'eval.html';
+    window.location.href = `/${page}?session=${sessionId}`;
+  };
+  screen.appendChild(evalBtn);
+
+  // Feed button — v1 only. Removed for v2 (no-LLM-profile architecture);
+  // its whole rewrite-quality story lives in the eval feature there instead.
+  if (!isV2Architecture) {
+    const feedBtn = document.createElement('button');
+    feedBtn.className = 'download-btn dynamic-action-btn';
+    feedBtn.style.cssText = 'margin-top:8px; background:linear-gradient(135deg,#7c3aed,#4f46e5);';
+    feedBtn.textContent = '→ View Your Feed';
+    feedBtn.onclick = () => { window.location.href = `/feed.html?session=${sessionId}`; };
+    screen.appendChild(feedBtn);
+  }
+}
+
+function resetSession() {
+  if (!confirm('Reset this session and start over from topic picking? Current progress will be lost.')) return;
+
+  // Clear all client-side session state
+  sessionId = null;
+  currentPosts = [];
+  selectedIds.clear();
+  selectedTopics.clear();
+  confidenceHistory = [];
+  stylePrefsHistory = [];
+  lastProfile = null;
+  lastConfidence = null;
+  lastStylePrefs = null;
+
+  // Put every screen back to its initial state
+  document.getElementById('complete-screen').classList.add('hidden');
+  document.getElementById('complete-screen').querySelectorAll('.dynamic-action-btn').forEach(el => el.remove());
+  document.getElementById('post-grid').classList.remove('hidden');
+  document.getElementById('post-grid').innerHTML = '';
+  document.getElementById('confirm-btn').classList.remove('hidden');
+  document.getElementById('confirm-btn').classList.remove('active');
+  document.getElementById('confirm-btn').textContent = 'Confirm Selection →';
+  document.getElementById('confirm-btn').onclick = confirmChoices;
+  document.getElementById('instruction').classList.remove('hidden');
+  document.getElementById('topic-grid').classList.add('hidden');
+  document.getElementById('topic-grid').innerHTML = '';
+  document.getElementById('profile-panel').classList.add('hidden');
+  document.getElementById('conf-grid').innerHTML = '';
+  document.getElementById('confidence-evolution').innerHTML = '';
+  document.getElementById('style-evolution').innerHTML = '';
+  document.getElementById('profile-topics').textContent = '—';
+  document.getElementById('profile-style').textContent = '—';
+  document.getElementById('progress-bar').style.width = '0%';
+
+  startSession();
+}
+
+async function downloadProfile() {
+  const res = await fetch(`${API}/api/session/${sessionId}/profile`);
+  const data = await res.json();
+  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = `profile_${sessionId.slice(0,8)}.json`;
+  a.click();
+}
+
+// ── Utils ────────────────────────────────────────────────────────
+function escapeHtml(text) {
+  const div = document.createElement('div');
+  div.textContent = text;
+  return div.innerHTML;
+}
+
+// ── Init ─────────────────────────────────────────────────────────
+(async function init() {
+  await detectArchitecture();
+  startSession();
+})();
+</script>
+</body>
+</html>
