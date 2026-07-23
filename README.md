@@ -8,9 +8,16 @@ session, then rewrites posts to match — same substance, adapted delivery.
 This is the **v2 architecture**: no LLM anywhere in the user-modeling path.
 Topic interest is asked for directly; style preference is learned entirely
 via a Bradley-Terry preference model (`backend/bt_profile.py`) fit with
-full-covariance Bayesian logistic regression and D-optimal pair selection.
-Rewrites are verified by a fine-tuned DistilBERT classifier + BERTScore, with
-retry-on-reject, rather than an LLM grading its own output.
+full-covariance Bayesian logistic regression. Rewrites are verified by a
+fine-tuned DistilBERT classifier + BERTScore, with retry-on-reject, rather
+than an LLM grading its own output.
+
+Note: `bt_profile.py` also contains a genuine D-optimal (max-information)
+pair-selection function (`select_next_pair`) -- but it is NOT wired into the
+live seeding flow (validated only in standalone research scripts, not part
+of this repo). The pairs actually shown during seeding come from
+`get_pair_posts()` (see "Seeding pair selection" below), a simpler
+precomputed-and-scored approach, not the D-optimal method.
 
 ## Running it
 
@@ -53,6 +60,47 @@ topic names use hardcoded lookup tables instead of a translation call,
 since that fixed vocabulary never changes. Dev mode is fully disabled in
 the Chinese version (no toggle, no `?dev=1` bypass).
 
+## Seeding pair selection
+
+Each seeding round shows a contrastive pair -- two posts chosen to differ
+sharply on one specific axis, so your pick teaches the Bradley-Terry model
+about that axis specifically. Two things decide what you see:
+
+**Which axis to probe** (`backend/session.py::decide_next_action()`) --
+two phases, split at `EXPLORE_ROUNDS` (5):
+- Rounds 1-5 (explore): probe whichever axis has the LOWEST confidence, so
+  every axis gets at least a baseline signal early.
+- Rounds 6-11 (exploit): probe whichever still-unconfident axis is CLOSEST
+  to `CONFIDENCE_THRESHOLD` (0.65) instead -- reinforcing what's already
+  close to done actually gets some axes over the line, whereas spreading
+  probes evenly the whole session tends to leave everything stuck around
+  0.3-0.5 confidence and nothing ever finishes.
+- Both phases apply a small rotation penalty so one (topic, axis) combo
+  doesn't keep winning every round.
+
+**Which two posts to show for that axis** (`backend/app.py::get_pair_posts()`)
+-- pulls from precomputed pair tables (`data/contrastive_pairs.parquet` for
+same-topic, `data/cross_topic_pairs.parquet` for cross-topic), built by
+`prepare_data.py::build_pairs()`:
+- Candidate pairs are filtered to `|gap on the target axis| >= 0.45`, then
+  ranked by `score = target_gap - (sum of the 2 largest collateral gaps
+  among the other 8 axes)` -- i.e. prefer a pair that differs a lot on the
+  probed axis while staying as close as possible on everything else, not
+  just whichever pair has the single biggest raw gap.
+- The round's phase also decides which table is tried first: explore
+  rounds (1-5) prefer cross-topic pairs, exploit rounds (6-11) prefer
+  same-topic pairs (`action["pair_source"]`) -- falls back to the other
+  table, then to two fully random unseen posts, if the preferred one has
+  nothing fresh left for that axis.
+- Among the top 5 (`PAIR_POOL_SIZE`) fresh (never-shown-this-session)
+  candidates by score, one is picked at random.
+
+`scripts/build_pairs_legacy_v1.py` is a preserved, standalone copy of the
+ORIGINAL, simpler pair-generation method (top/bottom-third same-topic,
+single-most-extreme-post cross-topic, no collateral-shift penalty, no
+same-topic/cross-topic phase split) -- runnable independently for
+comparison or rollback, not used by the live app.
+
 ## Automatic result collection
 
 Every session that completes all `EVAL_TRIAL_COUNT` (10) trials gets
@@ -78,7 +126,9 @@ Ridge estimates that fill in the rest of the corpus. Output goes to
 
 - `annotated_posts.parquet` — full corpus (9,500 posts) with 9-axis scores
 - `contrastive_pairs.parquet` / `cross_topic_pairs.parquet` — precomputed
-  pairs used for the style-preference elicitation rounds
+  pairs used for the style-preference elicitation rounds; built by
+  `prepare_data.py::build_pairs()` (see "Seeding pair selection" above) --
+  rerun it after changing the scoring/threshold constants there
 - `corpus_embeddings.npy` — BGE-M3 embeddings
 - `classifier/` — the trained `AxisRegressor` weights (via Git LFS) + tokenizer
 - `eval_results_log.jsonl` — auto-collected results from every completed

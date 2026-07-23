@@ -65,7 +65,7 @@ def verify_rewrite(
     target_axes: list[str],
     orig_post_id: str | None = None,  # accepted for interface parity with sae_verify; unused here
     target_directions: dict[str, str] | None = None,
-    axis_ratio: float = 1.2,
+    axis_ratio: float = 1.5,
 ) -> dict:
     """
     Classifier + BERTScore verification of a rewrite.
@@ -88,7 +88,7 @@ def verify_rewrite(
     marked "clean" even though it moved the wrong way).
 
     axis_ratio: how much bigger the target shift must be than the largest
-    collateral shift on any other axis. Default 1.2 is the bar for the main
+    collateral shift on any other axis. Default 1.5 is the bar for the main
     product (feed/normal eval trials). The anti-preference bidirectional
     trials use a lower value (documented at their call site) -- empirically,
     asking the LLM to push an already-liked post AWAY from preference tends

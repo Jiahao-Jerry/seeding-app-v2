@@ -183,6 +183,18 @@ def preferred_value(profile: BTProfile, axis: str) -> float:
     return 0.5 + 0.5 * math.tanh(profile.mu[axis] / 2.0)
 
 
+def compute_all_preferred_values(profile: BTProfile) -> dict:
+    """
+    Raw preferred_value() for EVERY axis, completely unfiltered -- no
+    confidence floor, no top-N ranking, no neutral-band exclusion. This is
+    NOT what drives rewriting (that's compute_bt_prefs(), which filters down
+    to a handful of confident + decisive axes) -- it exists purely so a dev/
+    debug view can show the model's full current belief on every axis, not
+    just the subset currently deemed good enough to act on.
+    """
+    return {ax: round(preferred_value(profile, ax), 4) for ax in AXIS_NAMES}
+
+
 def to_deltas(profile: BTProfile, target_axes: list[str] | None = None,
               min_confidence: float = 0.0) -> dict:
     """
@@ -209,19 +221,31 @@ def to_deltas(profile: BTProfile, target_axes: list[str] | None = None,
 MIN_CONFIDENCE_FOR_PREFS = 0.3
 MIN_UPDATES_FOR_PREFS = 5
 
+# Cap on how many axes get selected as rewrite targets. Rewrites only ever
+# target 1-2 axes at a time anyway (compute_transform_deltas's max_axes), so
+# there's no benefit to feeding it a style_prefs dict wider than a handful of
+# axes -- narrowing the candidate pool to the most confident ones keeps
+# rewrite targeting focused on the preferences the model is most sure about.
+MAX_REWRITE_AXES = 4
+
 
 def compute_bt_prefs(profile: BTProfile, min_confidence: float = MIN_CONFIDENCE_FOR_PREFS,
-                      min_updates: int = MIN_UPDATES_FOR_PREFS) -> dict:
+                      min_updates: int = MIN_UPDATES_FOR_PREFS, max_axes: int = MAX_REWRITE_AXES) -> dict:
     """
     Learned preference weights -> {axis: preferred_value in [0,1]}, for axes
     confident enough to act on. This is what replaces the old SAE/Ridge-
     fingerprint-based compute_sae_prefs() as the source of rewrite-target
     values fed into transform.py.
+
+    Selection: rank every axis that clears min_confidence by confidence,
+    descending, and keep the top max_axes.
     """
     if profile.n_updates < min_updates:
         return {}
-    return {
-        ax: round(preferred_value(profile, ax), 4)
-        for ax in AXIS_NAMES
-        if profile.confidence(ax) >= min_confidence
-    }
+
+    ranked = sorted(
+        (ax for ax in AXIS_NAMES if profile.confidence(ax) >= min_confidence),
+        key=lambda ax: -profile.confidence(ax),
+    )[:max_axes]
+
+    return {ax: round(preferred_value(profile, ax), 4) for ax in ranked}

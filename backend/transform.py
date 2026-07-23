@@ -25,7 +25,7 @@ from prompts import transform_system, transform_user, verify_system, verify_user
 # ── Transform spec ────────────────────────────────────────────────
 
 def compute_transform_deltas(post_axes: dict, user_prefs: dict,
-                             threshold: float = 0.15, max_axes: int = 2,
+                             threshold: float = 0.3, max_axes: int = 2,
                              axis_use_counts: dict | None = None,
                              rotation_penalty: float = 0.1) -> dict:
     """

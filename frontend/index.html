@@ -264,7 +264,8 @@ async function detectArchitecture() {
 const AXIS_ORDER = ['reading_level', 'concreteness', 'narrativity', 'hedging',
                      'tone', 'warmth', 'self_disclosure', 'casualness', 'humor'];
 let confidenceHistory = [];  // [{ axis: value, ... }, ...] one entry per round
-let stylePrefsHistory = [];
+let stylePrefsHistory = [];  // FILTERED (top-4 + neutral-band) -- what rewriting actually uses
+let allStylePrefsHistory = [];  // UNFILTERED -- raw preferred_value for every axis, for the evolution chart
 
 // Sync checkbox with URL param on load
 if (DEV_MODE) document.getElementById('dev-toggle').checked = true;
@@ -356,7 +357,7 @@ async function confirmTopics() {
   });
   const data = await res.json();
 
-  updateProfilePanel(data.profile, data.confidence, data.style_prefs);
+  updateProfilePanel(data.profile, data.confidence, data.style_prefs, data.all_style_prefs);
   updateProgress(data);
 
   document.getElementById('topic-grid').classList.add('hidden');
@@ -472,7 +473,7 @@ async function confirmChoices() {
 
   // Update profile display (data.profile is absent on the no-LLM-profile v2
   // architecture -- updateProfilePanel() falls back to style_prefs then)
-  updateProfilePanel(data.profile, data.confidence, data.style_prefs);
+  updateProfilePanel(data.profile, data.confidence, data.style_prefs, data.all_style_prefs);
   updateProgress(data);
 
   if (data.is_complete) {
@@ -493,13 +494,14 @@ function styleObjectsSummary(stylePrefs) {
     .join(', ');
 }
 
-function updateProfilePanel(profile, confidence, stylePrefs) {
+function updateProfilePanel(profile, confidence, stylePrefs, allStylePrefs) {
   // Record history unconditionally, even if dev mode is off right now --
   // toggling it on later should show the full trend, not just what happened
   // after the toggle.
   lastProfile = profile; lastConfidence = confidence; lastStylePrefs = stylePrefs;
   confidenceHistory.push({ ...(confidence?.axes || {}) });
   stylePrefsHistory.push({ ...(stylePrefs || {}) });
+  allStylePrefsHistory.push({ ...(allStylePrefs || {}) });
 
   if (!DEV_MODE) return;
   renderProfilePanelDisplay();
@@ -533,19 +535,30 @@ function renderProfilePanelDisplay() {
 // ── Confidence / style-preference evolution (dev-only) ──────────
 function renderEvolutionPanel() {
   renderEvoGrid('confidence-evolution', confidenceHistory, 'confidence');
-  renderEvoGrid('style-evolution', stylePrefsHistory, 'style');
+  // allStylePrefsHistory is UNFILTERED -- shows every axis's raw preferred
+  // value, not just the top-4 + neutral-band-filtered subset actually used
+  // for rewriting. activeAxes marks which ones ARE currently in that
+  // filtered set, so it's still visible which axes are live vs. just
+  // tracked for visibility.
+  const activeAxes = new Set(Object.keys(lastStylePrefs || {}));
+  renderEvoGrid('style-evolution', allStylePrefsHistory, 'style', activeAxes);
 }
 
-function renderEvoGrid(containerId, history, kind) {
+function renderEvoGrid(containerId, history, kind, activeAxes) {
   const container = document.getElementById(containerId);
   container.innerHTML = '';
 
   AXIS_ORDER.forEach(ax => {
     const values = history.map(round => round[ax]);  // undefined where not yet established
-    let last;
-    for (let i = values.length - 1; i >= 0; i--) {
-      if (values[i] !== undefined) { last = values[i]; break; }
-    }
+    // The summary number on the right must reflect the CURRENT (most recent)
+    // round only -- not the last round this axis happened to have a value,
+    // which for style_prefs specifically can be stale: an axis can be
+    // included in an earlier round then dropped by the final round (ranking
+    // displacement, or its preferred_value drifting into the neutral band --
+    // see compute_bt_prefs), and backfilling from history would silently
+    // show that dropped axis as if it were still part of the live profile.
+    // The trailing bars still show the full historical trace either way.
+    const current = values[values.length - 1];
 
     const bars = values.map((v, i) => {
       if (v === undefined) {
@@ -560,12 +573,17 @@ function renderEvoGrid(containerId, history, kind) {
       return `<div class="evo-bar" style="height:${h}px;background:${color};" title="round ${i + 1}: ${v.toFixed(2)}"></div>`;
     }).join('');
 
+    // Mark axes currently in the FILTERED style_prefs (top-4 + non-neutral)
+    // -- i.e. actually live for rewriting right now -- so it's still clear
+    // which of these 9 raw numbers the app is acting on vs. just tracking.
+    const isActive = kind === 'style' && activeAxes && activeAxes.has(ax);
+
     const row = document.createElement('div');
     row.className = 'evo-row';
     row.innerHTML = `
-      <span class="evo-label">${ax.replace(/_/g, ' ')}</span>
+      <span class="evo-label">${isActive ? '● ' : ''}${ax.replace(/_/g, ' ')}</span>
       <div class="evo-bars">${bars}</div>
-      <span class="evo-value">${last !== undefined ? last.toFixed(2) : '—'}</span>
+      <span class="evo-value" style="${isActive ? 'color:#c4b5fd;font-weight:700;' : ''}">${current !== undefined ? current.toFixed(2) : '—'}</span>
     `;
     container.appendChild(row);
   });
@@ -656,6 +674,7 @@ function resetSession() {
   selectedTopics.clear();
   confidenceHistory = [];
   stylePrefsHistory = [];
+  allStylePrefsHistory = [];
   lastProfile = null;
   lastConfidence = null;
   lastStylePrefs = null;

@@ -132,6 +132,7 @@ class ProfileResponse(BaseModel):
     engagement_centroid: list[float]
     n_interactions: int
     style_prefs: dict = {}
+    all_style_prefs: dict = {}  # unfiltered preferred_value for every axis -- debug/dev display only
 
 
 # ── Helpers ──────────────────────────────────────────────────────
@@ -184,7 +185,7 @@ def get_shelf_posts(corpus: pd.DataFrame, action: dict, state: SessionState) -> 
     return [post_to_api_dict(row) for _, row in candidates.iterrows()]
 
 
-PAIR_POOL_SIZE = 20   # sample from top-N scoring fresh pairs to avoid showing the same posts
+PAIR_POOL_SIZE = 5   # sample from top-N scoring fresh pairs to avoid showing the same posts
 MAX_LENGTH_RATIO = 2.0  # skip pairs where one post is >2x longer than the other
 
 
@@ -193,30 +194,30 @@ def get_pair_posts(corpus: pd.DataFrame, pairs: pd.DataFrame,
                    cross_pairs: pd.DataFrame = None) -> list[dict]:
     """
     Select a contrastive pair (Mode B).
-    Strategy: use cross-topic pairs first (obvious style differences),
-    fall back to within-topic pairs for refinement.
+    Strategy: action["pair_source"] ("cross" or "same", set by
+    decide_next_action() -- tied to the explore/exploit round phase) decides
+    which table gets tried FIRST; the other table is the fallback if the
+    assigned one has no fresh candidates left for this axis. Both tiers
+    require BOTH posts to be entirely unseen this session (fresh) -- no
+    "combo is new but a post repeats" tier; if neither table has a fresh
+    pair left, fall back to two random unseen posts with no axis-targeting
+    at all. Defaults to cross-topic-first if pair_source is absent (e.g.
+    the "all axes confident" fallback action on an older cached action dict).
     """
     target_axis = action["target_axis"]
+    pair_source = action.get("pair_source", "cross")
 
     # Exclude posts already seen in any mode
     seen_posts = set()
-    used_pairs = set()
     for h in state.history:
-        shown = h.get("shown", [])
-        for pid in shown:
+        for pid in h.get("shown", []):
             seen_posts.add(str(pid))
-        if len(shown) == 2:
-            used_pairs.add(tuple(sorted(shown)))
 
     def pair_is_fresh(high_id, low_id):
-        key = tuple(sorted([high_id, low_id]))
-        return key not in used_pairs and high_id not in seen_posts and low_id not in seen_posts
+        return high_id not in seen_posts and low_id not in seen_posts
 
-    def pair_is_acceptable(high_id, low_id):
-        return tuple(sorted([high_id, low_id])) not in used_pairs
-
-    def pick_from_pool(df_sorted, check_fn) -> object | None:
-        """Collect up to PAIR_POOL_SIZE passing pairs, then pick one at random.
+    def pick_from_pool(df_sorted) -> object | None:
+        """Collect up to PAIR_POOL_SIZE fresh pairs, then pick one at random.
         Skips pairs where one post is >MAX_LENGTH_RATIO times longer than the other."""
         pool = []
         for _, row in df_sorted.iterrows():
@@ -225,33 +226,31 @@ def get_pair_posts(corpus: pd.DataFrame, pairs: pd.DataFrame,
             wl = _word_counts.get(l, 0)
             if wh > 0 and wl > 0 and max(wh, wl) / min(wh, wl) > MAX_LENGTH_RATIO:
                 continue
-            if check_fn(h, l):
+            if pair_is_fresh(h, l):
                 pool.append(row)
                 if len(pool) >= PAIR_POOL_SIZE:
                     break
         return random.choice(pool) if pool else None
 
-    best_pair = None
+    def try_cross():
+        if cross_pairs is not None and not cross_pairs.empty:
+            ct_available = cross_pairs[cross_pairs["target_axis"] == target_axis].sort_values("score", ascending=False)
+            return pick_from_pool(ct_available)
+        return None
 
-    # Priority 1: cross-topic pairs, both posts fresh
-    if cross_pairs is not None and not cross_pairs.empty:
-        ct_available = cross_pairs[cross_pairs["target_axis"] == target_axis].sort_values("score", ascending=False)
-        best_pair = pick_from_pool(ct_available, pair_is_fresh)
+    def try_same():
+        if not pairs.empty:
+            wt_available = pairs[pairs["target_axis"] == target_axis].sort_values("score", ascending=False)
+            return pick_from_pool(wt_available)
+        return None
 
-    # Priority 2: within-topic pairs, both posts fresh
-    if best_pair is None and not pairs.empty:
-        wt_available = pairs[pairs["target_axis"] == target_axis].sort_values("score", ascending=False)
-        best_pair = pick_from_pool(wt_available, pair_is_fresh)
-
-    # Priority 3: cross-topic pairs, at least the combo is new (one post may repeat)
-    if best_pair is None and cross_pairs is not None and not cross_pairs.empty:
-        ct_available = cross_pairs[cross_pairs["target_axis"] == target_axis].sort_values("score", ascending=False)
-        best_pair = pick_from_pool(ct_available, pair_is_acceptable)
-
-    # Priority 4: within-topic pairs, at least the combo is new
-    if best_pair is None and not pairs.empty:
-        wt_available = pairs[pairs["target_axis"] == target_axis].sort_values("score", ascending=False)
-        best_pair = pick_from_pool(wt_available, pair_is_acceptable)
+    # Try the phase-assigned source first, fall back to the other table if
+    # it has nothing fresh left for this axis, before giving up on
+    # axis-targeting entirely.
+    first, second = (try_cross, try_same) if pair_source == "cross" else (try_same, try_cross)
+    best_pair = first()
+    if best_pair is None:
+        best_pair = second()
 
     # Final fallback: random unseen posts from corpus
     if best_pair is None:
@@ -379,6 +378,7 @@ async def get_profile(session_id: str):
         engagement_centroid=centroid,
         n_interactions=state.step_count,
         style_prefs=state.style_prefs,
+        all_style_prefs=state.all_style_prefs,
     )
 
 

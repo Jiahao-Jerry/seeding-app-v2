@@ -128,6 +128,7 @@ class InteractionResponse(BaseModel):
     is_complete: bool
     confidence: dict
     style_prefs: dict
+    all_style_prefs: dict = {}  # unfiltered preferred_value for every axis -- debug/dev display only
     step: int
     action: dict | None = None
     posts: list[dict] | None = None
@@ -137,6 +138,7 @@ class ProfileResponse(BaseModel):
     session_id: str
     confidence: dict
     style_prefs: dict
+    all_style_prefs: dict = {}  # unfiltered preferred_value for every axis -- debug/dev display only
     liked_post_ids: list[str]
     engagement_centroid: list[float]
     n_interactions: int
@@ -235,7 +237,8 @@ async def choose_topics(req: ChooseTopicsRequest):
 
     return InteractionResponse(
         session_id=state.session_id, is_complete=False,
-        confidence=state.confidence, style_prefs=state.style_prefs, step=state.step_count,
+        confidence=state.confidence, style_prefs=state.style_prefs,
+        all_style_prefs=state.all_style_prefs, step=state.step_count,
         action=action, posts=posts,
     )
 
@@ -262,7 +265,8 @@ async def interact(req: InteractionRequest, background_tasks: BackgroundTasks):
         background_tasks.add_task(_fill_eval_queue, state.session_id)
         return InteractionResponse(
             session_id=state.session_id, is_complete=True,
-            confidence=state.confidence, style_prefs=state.style_prefs, step=state.step_count,
+            confidence=state.confidence, style_prefs=state.style_prefs,
+            all_style_prefs=state.all_style_prefs, step=state.step_count,
         )
 
     topics = corpus["topic_name"].unique().tolist()
@@ -285,7 +289,8 @@ async def interact(req: InteractionRequest, background_tasks: BackgroundTasks):
 
     return InteractionResponse(
         session_id=state.session_id, is_complete=False,
-        confidence=state.confidence, style_prefs=state.style_prefs, step=state.step_count,
+        confidence=state.confidence, style_prefs=state.style_prefs,
+        all_style_prefs=state.all_style_prefs, step=state.step_count,
         action=action, posts=posts,
     )
 
@@ -305,6 +310,7 @@ async def get_profile(session_id: str):
 
     return ProfileResponse(
         session_id=state.session_id, confidence=state.confidence, style_prefs=state.style_prefs,
+        all_style_prefs=state.all_style_prefs,
         liked_post_ids=state.liked_post_ids, engagement_centroid=centroid, n_interactions=state.step_count,
     )
 
@@ -421,7 +427,7 @@ ANTI_PREFERENCE_PREFERRED_ATTEMPT_POINTS = {4, 8}
 # "rescue" a rejected post: do they now prefer the improved version over the
 # one they originally skipped? Unlike the anti-preference direction, this
 # uses the exact same generation direction as regular trials, so the normal
-# gate (axis_ratio=1.2) applies with no relaxation.
+# gate (axis_ratio=1.5) applies with no relaxation.
 RESCUE_TARGET_COUNT = 2
 # Spread apart from ANTI_PREFERENCE_PREFERRED_ATTEMPT_POINTS so the 10 slots
 # roughly interleave: 1,2 normal, 3 rescue, 4 normal, 5 anti, 6 normal,
@@ -501,7 +507,7 @@ async def _generate_one_rescue_trial(corpus, state) -> dict | None:
     whether the rewrite can flip their judgment: do they now prefer the
     improved version over the one they originally skipped? Since this is
     the same generation direction as regular trials, the normal gate
-    (axis_ratio=1.2, the transform_post_v2 default) applies unmodified --
+    (axis_ratio=1.5, the transform_post_v2 default) applies unmodified --
     no relaxation needed here, unlike the anti-preference direction.
     """
     disliked_ids = list(dict.fromkeys(state.disliked_post_ids))  # de-dupe, keep order

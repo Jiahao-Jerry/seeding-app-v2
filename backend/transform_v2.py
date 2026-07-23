@@ -24,7 +24,7 @@ async def transform_post_v2(original_text: str, post_axes: dict, user_prefs: dic
                              orig_post_id: str | None = None, max_retries: int = 3,
                              axis_use_counts: dict | None = None,
                              deltas_override: dict | None = None,
-                             axis_ratio: float = 1.2) -> dict:
+                             axis_ratio: float = 1.5) -> dict:
     """
     Full no-LLM-grading transformation pipeline:
       1. Compute deltas from the BT-model-derived user_prefs (no LLM).

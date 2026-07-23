@@ -13,7 +13,7 @@ import uuid
 from dataclasses import dataclass, field
 
 from config.axes import AXES
-from backend.bt_profile import BTProfile, update_shelf, compute_bt_prefs, AXIS_NAMES
+from backend.bt_profile import BTProfile, update_shelf, compute_bt_prefs, compute_all_preferred_values, AXIS_NAMES
 
 # How many chosen posts from a topic before its confidence saturates near 1.0.
 TOPIC_CONFIDENCE_SATURATION = 5
@@ -33,7 +33,8 @@ class SessionStateV2:
     is_complete: bool = False
     last_action: dict = field(default_factory=dict)
     bt_profile: BTProfile = field(default_factory=BTProfile)
-    style_prefs: dict = field(default_factory=dict)  # BT-derived, confidence-gated
+    style_prefs: dict = field(default_factory=dict)  # BT-derived, confidence-gated, top-4 + neutral-band filtered -- what rewriting actually uses
+    all_style_prefs: dict = field(default_factory=dict)  # BT-derived, UNFILTERED preferred_value for every axis -- debug/dev display only, not used for rewriting
     eval_seen_post_ids: list = field(default_factory=list)  # posts already used in an eval trial
     eval_queue: list = field(default_factory=list)  # pre-generated trials ready to serve instantly
     eval_queue_filling: bool = False  # guards against overlapping background fill tasks
@@ -64,6 +65,7 @@ def update_profile_v2(state: SessionStateV2, shown_posts: list[dict],
     for ax in AXIS_NAMES:
         state.confidence["axes"][ax] = state.bt_profile.confidence(ax)
     state.style_prefs = compute_bt_prefs(state.bt_profile)
+    state.all_style_prefs = compute_all_preferred_values(state.bt_profile)
 
     history_entry = {
         "step": state.step_count,
